@@ -18,6 +18,10 @@
         <p>Mỗi trình duyệt được liên kết cố định với một danh tính duy nhất.</p>
       </div>
 
+      <div id="auth-lock-notice" class="lock-banner hidden">
+        Hệ thống đang tạm khóa tạo tài khoản mới. Chỉ thành viên mới có thể truy cập.
+      </div>
+
       <div class="auth-tabs">
         <button class="tab-btn active" data-auth-tab="register">Tạo danh tính mới</button>
         <button class="tab-btn" data-auth-tab="login">Nhập Key khôi phục</button>
@@ -95,7 +99,8 @@
           <span class="sub-info">Không gian chia sẻ chung cho toàn bộ thành viên</span>
         </header>
 
-        <div class="composer-box">
+        <div id="feed-lock-banner" class="lock-banner hidden"></div>
+        <div id="feed-composer-box" class="composer-box">
           <textarea id="feed-input" rows="3" placeholder="Viết điều gì đó lên bảng tin chung (hoặc dán ảnh Ctrl+V)..."></textarea>
           <div id="feed-img-preview" class="img-preview-bar hidden">
             <img id="feed-preview-thumb" alt="Preview" />
@@ -129,6 +134,7 @@
           <div class="dm-chat-panel">
             <div id="dm-chat-header" class="dm-chat-header">Chọn một thành viên để bắt đầu trò chuyện</div>
             <div id="dm-messages" class="message-list dm-scroll"></div>
+            <div id="dm-lock-banner" class="lock-banner hidden"></div>
             <div id="dm-composer" class="composer-box compact hidden">
               <div id="dm-img-preview" class="img-preview-bar hidden">
                 <img id="dm-preview-thumb" alt="Preview" />
@@ -196,7 +202,27 @@
           <h2>Trung tâm Quản trị (Admin)</h2>
           <span class="sub-info">Toàn quyền giám sát, cấp lại Key và dọn dẹp lưu trữ</span>
         </header>
+        <!-- Kiểm soát truy cập & Chống spam -->
+        <div class="card">
+          <h3>Kiểm soát Hệ thống</h3>
+          <div class="admin-policy-grid">
+            <div class="policy-item">
+              <div>
+                <strong>Khóa tạo tài khoản mới (Khóa hệ thống)</strong>
+                <div class="sub-info">Trình duyệt mới bắt buộc phải nhập Key đăng nhập, không thể tạo nick mới.</div>
+              </div>
+              <button id="btn-toggle-reg-lock" class="btn-outline">Đang tải...</button>
+            </div>
 
+            <div class="policy-item">
+              <div>
+                <strong>Cấm chat toàn hệ thống</strong>
+                <div class="sub-info">Khóa gửi bài và nhắn tin với tất cả thành viên, trừ Admin và các tài khoản được mở riêng bên dưới.</div>
+              </div>
+              <button id="btn-toggle-chat-lock" class="btn-outline">Đang tải...</button>
+            </div>
+          </div>
+        </div>
         <!-- Công cụ dọn dẹp theo thời gian -->
         <div class="card admin-purge-card">
           <h3>Dọn dẹp dữ liệu hàng loạt (Giải phóng dung lượng GitHub)</h3>
