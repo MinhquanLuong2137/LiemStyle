@@ -6,6 +6,11 @@
     currentUser: null,
     users: [],
     messages: [],
+    settings: {
+      globalChatLocked: false,
+      chatWhitelist: [],
+      registrationLocked: false
+    },
     activeDmUserId: null,
     pendingFeedImage: null,
     pendingDmImage: null,
@@ -40,7 +45,20 @@
     return div.innerHTML;
   }
 
-  // Nén ảnh phía client để tiết kiệm dung lượng & tăng tốc độ mã hóa trên GitHub
+  // Kiểm tra quyền gửi tin của tài khoản hiện tại
+  function getChatRestrictionReason() {
+    const u = state.currentUser;
+    if (!u) return 'Chưa xác thực danh tính.';
+    if (u.role === 'adm') return null;
+    if (u.isBanned) {
+      return 'Tài khoản của bạn đã bị Quản trị viên cấm chat. Bạn vẫn có thể xem các cuộc hội thoại.';
+    }
+    if (state.settings.globalChatLocked && !state.settings.chatWhitelist.includes(u.id)) {
+      return 'Hệ thống đang bật chế độ cấm chat toàn cục để tránh spam. Chỉ những tài khoản được Admin mở quyền mới có thể gửi tin.';
+    }
+    return null;
+  }
+
   function compressImageFile(file, maxDimension = 1080, quality = 0.82) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -72,7 +90,6 @@
     });
   }
 
-  // Bộ render nội dung tin nhắn (hỗ trợ văn bản & hình ảnh mã hóa)
   function renderMessagePayload(msg) {
     if (msg.msgType === 'img') {
       const caption = msg.payload?.meta?.caption
@@ -85,11 +102,9 @@
         </div>
       `;
     }
-
     return `<div class="msg-body">${escapeHtml(msg.payload?.v || '')}</div>`;
   }
 
-  // Giải mã bất đồng bộ các thẻ ảnh sau khi render HTML
   function hydrateEncryptedImages(container = document) {
     container.querySelectorAll('[data-encrypted-src]').forEach(async wrapper => {
       const assetPath = wrapper.dataset.encryptedSrc;
@@ -118,6 +133,13 @@
 
     if (!lockedSession) {
       document.getElementById('auth-screen').classList.remove('hidden');
+      try {
+        const settingsRes = await GitHubDB.getSettings(false);
+        state.settings = settingsRes.data;
+        applyRegistrationLockUI();
+      } catch (err) {
+        console.warn('Không tải được trạng thái khóa hệ thống:', err.message);
+      }
       return;
     }
 
@@ -129,6 +151,7 @@
       if (!found) {
         localStorage.removeItem(BROWSER_LOCK_KEY);
         document.getElementById('auth-screen').classList.remove('hidden');
+        applyRegistrationLockUI();
         document.getElementById('auth-status').textContent = 'Tài khoản gắn với trình duyệt này không còn tồn tại.';
         return;
       }
@@ -141,6 +164,25 @@
     }
   }
 
+  function applyRegistrationLockUI() {
+    const regTab = document.querySelector('[data-auth-tab="register"]');
+    const loginTab = document.querySelector('[data-auth-tab="login"]');
+    const notice = document.getElementById('auth-lock-notice');
+
+    if (state.settings.registrationLocked) {
+      notice.classList.remove('hidden');
+      regTab.disabled = true;
+      regTab.style.opacity = '0.45';
+      regTab.style.cursor = 'not-allowed';
+      loginTab.click();
+    } else {
+      notice.classList.add('hidden');
+      regTab.disabled = false;
+      regTab.style.opacity = '1';
+      regTab.style.cursor = 'pointer';
+    }
+  }
+
   async function syncAllData(useEtag = true) {
     if (state.isSyncing) return false;
     state.isSyncing = true;
@@ -148,15 +190,17 @@
     if (dot) dot.classList.add('syncing');
 
     try {
-      const [usersRes, msgsRes] = await Promise.all([
+      const [usersRes, msgsRes, settingsRes] = await Promise.all([
         GitHubDB.getUsers(useEtag),
-        GitHubDB.getMessages(useEtag)
+        GitHubDB.getMessages(useEtag),
+        GitHubDB.getSettings(useEtag)
       ]);
 
-      const changed = !usersRes.notModified || !msgsRes.notModified;
+      const changed = !usersRes.notModified || !msgsRes.notModified || !settingsRes.notModified;
       if (changed) {
         state.users = usersRes.data;
         state.messages = msgsRes.data;
+        state.settings = settingsRes.data;
         if (state.currentUser) {
           state.currentUser = state.users.find(u => u.id === state.currentUser.id) || state.currentUser;
         }
@@ -208,7 +252,7 @@
     startAutoPolling();
   }
 
-  // --- ĐĂNG KÝ / ĐĂNG NHẬP LẦN ĐẦU ---
+  // --- ĐĂNG KÝ / ĐĂNG NHẬP ---
   async function handleRegister(e) {
     e.preventDefault();
     const statusEl = document.getElementById('auth-status');
@@ -216,18 +260,28 @@
     const bio = document.getElementById('reg-bio').value.trim();
     if (!name) return;
 
-    statusEl.textContent = 'Đang khởi tạo danh tính & mã hóa lên GitHub...';
-    const newUser = {
-      id: 'u_' + Date.now(),
-      loginKey: generateLoginKey(),
-      displayName: name,
-      avatarColor: LUXURY_AVATAR_COLORS[Math.floor(Math.random() * LUXURY_AVATAR_COLORS.length)],
-      bio: bio || 'Thành viên mới',
-      role: 'usr',
-      createdAt: Date.now()
-    };
-
+    statusEl.textContent = 'Đang kiểm tra trạng thái hệ thống...';
     try {
+      const latestSettings = await GitHubDB.getSettings(false);
+      state.settings = latestSettings.data;
+      if (state.settings.registrationLocked) {
+        applyRegistrationLockUI();
+        statusEl.textContent = 'Admin đã khóa chức năng tạo tài khoản mới.';
+        return;
+      }
+
+      statusEl.textContent = 'Đang khởi tạo danh tính & mã hóa lên GitHub...';
+      const newUser = {
+        id: 'u_' + Date.now(),
+        loginKey: generateLoginKey(),
+        displayName: name,
+        avatarColor: LUXURY_AVATAR_COLORS[Math.floor(Math.random() * LUXURY_AVATAR_COLORS.length)],
+        bio: bio || 'Thành viên mới',
+        role: 'usr',
+        createdAt: Date.now(),
+        isBanned: false
+      };
+
       state.users = await GitHubDB.mutateUsers(users => [...users, newUser]);
       state.currentUser = newUser;
       localStorage.setItem(BROWSER_LOCK_KEY, JSON.stringify({
@@ -250,17 +304,19 @@
     statusEl.textContent = 'Đang xác thực mã Key...';
     try {
       await syncAllData(false);
+      const adminSecret = APP_CONFIG.getAdminKey();
       let matchedUser = state.users.find(u => u.loginKey === inputKey);
 
-      if (!matchedUser && inputKey === APP_CONFIG.ADMIN_MASTER_KEY) {
+      if (!matchedUser && adminSecret && inputKey === adminSecret) {
         const adminUser = {
           id: 'u_admin_root',
-          loginKey: APP_CONFIG.ADMIN_MASTER_KEY,
+          loginKey: adminSecret,
           displayName: 'Quản Trị Viên',
           avatarColor: '#8B1E24',
           bio: 'Người quản lý hệ thống',
           role: 'adm',
-          createdAt: Date.now()
+          createdAt: Date.now(),
+          isBanned: false
         };
         state.users = await GitHubDB.mutateUsers(users => [...users, adminUser]);
         matchedUser = adminUser;
@@ -282,14 +338,42 @@
     }
   }
 
-  // --- HIỂN THỊ GIAO DIỆN ---
+  // --- HIỂN THỊ GIAO DIỆN & TRẠNG THÁI KHÓA CHAT ---
+  function updateComposerAccessUI() {
+    const reason = getChatRestrictionReason();
+    const feedBanner = document.getElementById('feed-lock-banner');
+    const feedBox = document.getElementById('feed-composer-box');
+    const dmBanner = document.getElementById('dm-lock-banner');
+    const dmBox = document.getElementById('dm-composer');
+
+    if (reason) {
+      feedBanner.textContent = reason;
+      feedBanner.classList.remove('hidden');
+      feedBox.classList.add('hidden');
+
+      if (state.activeDmUserId) {
+        dmBanner.textContent = reason;
+        dmBanner.classList.remove('hidden');
+      } else {
+        dmBanner.classList.add('hidden');
+      }
+      dmBox.classList.add('hidden');
+    } else {
+      feedBanner.classList.add('hidden');
+      feedBox.classList.remove('hidden');
+      dmBanner.classList.add('hidden');
+      if (state.activeDmUserId) dmBox.classList.remove('hidden');
+    }
+  }
+
   function renderSidebarProfile() {
     const u = state.currentUser;
     const avatarEl = document.getElementById('my-avatar');
     avatarEl.textContent = getInitials(u.displayName);
     avatarEl.style.backgroundColor = u.avatarColor;
     document.getElementById('my-display-name').textContent = u.displayName;
-    document.getElementById('my-role-badge').textContent = u.role === 'adm' ? 'Quản trị viên (Admin)' : 'Thành viên';
+    document.getElementById('my-role-badge').textContent =
+      u.role === 'adm' ? 'Quản trị viên (Admin)' : u.isBanned ? 'Bị hạn chế chat' : 'Thành viên';
   }
 
   function renderProfilePage() {
@@ -313,7 +397,8 @@
     const isMine = msg.senderId === state.currentUser.id;
     const isAdmin = state.currentUser.role === 'adm';
     const hasHistory = Array.isArray(msg.editHistory) && msg.editHistory.length > 0;
-    const canEdit = isMine && !msg.isRecalled && msg.msgType === 'txt';
+    const canModifyOwn = isMine && !msg.isRecalled && !getChatRestrictionReason();
+    const canEdit = canModifyOwn && msg.msgType === 'txt';
 
     let bodyHTML = '';
     if (msg.isRecalled) {
@@ -350,7 +435,7 @@
         <div class="msg-footer">
           ${hasHistory ? `<button class="msg-action-btn" data-action="history" data-id="${msg.id}">Xem lịch sử sửa (${msg.editHistory.length})</button>` : ''}
           ${canEdit ? `<button class="msg-action-btn" data-action="edit" data-id="${msg.id}">Chỉnh sửa</button>` : ''}
-          ${isMine && !msg.isRecalled ? `<button class="msg-action-btn" data-action="recall" data-id="${msg.id}">Thu hồi</button>` : ''}
+          ${canModifyOwn ? `<button class="msg-action-btn" data-action="recall" data-id="${msg.id}">Thu hồi</button>` : ''}
           ${isAdmin ? `<button class="msg-action-btn" style="color:var(--danger)" data-action="admin-delete-msg" data-id="${msg.id}">[Admin] Xóa vĩnh viễn</button>` : ''}
         </div>
       </div>
@@ -389,7 +474,7 @@
     if (!state.activeDmUserId) return;
     const partner = state.users.find(u => u.id === state.activeDmUserId);
     document.getElementById('dm-chat-header').textContent = `Đang trò chuyện riêng với: ${partner ? partner.displayName : ''}`;
-    document.getElementById('dm-composer').classList.remove('hidden');
+    updateComposerAccessUI();
 
     const thread = state.messages
       .filter(m =>
@@ -410,28 +495,73 @@
   }
 
   function renderAdminPanel() {
-    const tbody = document.getElementById('admin-users-tbody');
-    tbody.innerHTML = state.users.map(u => `
-      <tr>
-        <td><strong>${escapeHtml(u.displayName)}</strong><br><small>${escapeHtml(u.bio || '')}</small></td>
-        <td>${u.role === 'adm' ? 'Admin' : 'Thành viên'}</td>
-        <td><code>${escapeHtml(u.loginKey)}</code></td>
-        <td>
-          ${u.role !== 'adm'
-            ? `<button class="btn-danger" data-action="admin-delete-user" data-id="${u.id}">Xóa tài khoản</button>`
-            : '<span class="sub-info">Tài khoản gốc</span>'}
-        </td>
-      </tr>
-    `).join('');
+    // 1. Nút điều khiển chính sách hệ thống
+    const btnRegLock = document.getElementById('btn-toggle-reg-lock');
+    btnRegLock.textContent = state.settings.registrationLocked
+      ? 'Đang KHÓA tạo acc (Bấm để mở)'
+      : 'Đang MỞ tạo acc (Bấm để khóa)';
+    btnRegLock.className = state.settings.registrationLocked ? 'btn-primary' : 'btn-outline';
 
+    const btnChatLock = document.getElementById('btn-toggle-chat-lock');
+    btnChatLock.textContent = state.settings.globalChatLocked
+      ? 'Đang CẤM CHAT toàn cục (Bấm để mở)'
+      : 'Đang MỞ CHAT toàn cục (Bấm để khóa)';
+    btnChatLock.className = state.settings.globalChatLocked ? 'btn-danger' : 'btn-outline';
+
+    // 2. Danh sách thành viên + Ban / Whitelist / Đổi tên / Xóa
+    const tbody = document.getElementById('admin-users-tbody');
+    tbody.innerHTML = state.users.map(u => {
+      const isWhitelisted = state.settings.chatWhitelist.includes(u.id);
+      const statusBadges = u.role === 'adm'
+        ? '<span class="badge-tag whitelisted">Admin</span>'
+        : `
+          ${u.isBanned ? '<span class="badge-tag banned">Bị cấm chat</span>' : '<span class="badge-tag">Bình thường</span>'}
+          ${isWhitelisted ? '<span class="badge-tag whitelisted">Mở chat khi khóa</span>' : ''}
+        `;
+
+      const actionButtons = u.role === 'adm'
+        ? `<button class="btn-outline" data-action="admin-rename-user" data-id="${u.id}">Sửa tên</button>`
+        : `
+          <div class="admin-actions-cell">
+            <button class="btn-outline" data-action="admin-rename-user" data-id="${u.id}">Sửa tên</button>
+            <button class="${u.isBanned ? 'btn-primary' : 'btn-danger'}" data-action="admin-toggle-ban" data-id="${u.id}">
+              ${u.isBanned ? 'Gỡ ban' : 'Ban acc'}
+            </button>
+            <button class="${isWhitelisted ? 'btn-primary' : 'btn-outline'}" data-action="admin-toggle-whitelist" data-id="${u.id}">
+              ${isWhitelisted ? 'Tắt mở chat riêng' : 'Mở chat riêng'}
+            </button>
+            <button class="btn-danger" data-action="admin-delete-user" data-id="${u.id}">Xóa</button>
+          </div>
+        `;
+
+      return `
+        <tr>
+          <td>
+            <strong>${escapeHtml(u.displayName)}</strong><br>
+            <small>${escapeHtml(u.bio || '')}</small>
+          </td>
+          <td>${statusBadges}</td>
+          <td><code>${escapeHtml(u.loginKey)}</code></td>
+          <td>${actionButtons}</td>
+        </tr>
+      `;
+    }).join('');
+
+    // 3. Nhật ký toàn bộ tin nhắn
     const allSorted = [...state.messages].sort((a, b) => b.timestamp - a.timestamp);
     const adminContainer = document.getElementById('admin-all-messages');
     adminContainer.innerHTML = allSorted.map(m => createMessageCardHTML(m, true)).join('');
     hydrateEncryptedImages(adminContainer);
   }
 
-  // --- GỬI TIN NHẮN (VĂN BẢN HOẶC HÌNH ẢNH MÃ HÓA) ---
+  // --- GỬI / SỬA / THU HỒI TIN NHẮN ---
   async function sendMessage(text, recipientId = null, imageDataUrl = null) {
+    const restriction = getChatRestrictionReason();
+    if (restriction) {
+      alert(restriction);
+      return;
+    }
+
     const trimmed = (text || '').trim();
     if (!trimmed && !imageDataUrl) return;
 
@@ -466,6 +596,9 @@
   }
 
   async function editMessage(msgId) {
+    const restriction = getChatRestrictionReason();
+    if (restriction) return alert(restriction);
+
     const target = state.messages.find(m => m.id === msgId);
     if (!target || target.msgType !== 'txt') return;
     const newText = prompt('Nhập nội dung chỉnh sửa mới:', target.payload.v);
@@ -509,6 +642,7 @@
   }
 
   function refreshAllViews() {
+    updateComposerAccessUI();
     renderFeed();
     renderDmUserList();
     renderDmConversation();
@@ -517,9 +651,9 @@
 
   // --- GẮN SỰ KIỆN ---
   function bindEvents() {
-    // Tab Auth
     document.querySelectorAll('[data-auth-tab]').forEach(btn => {
       btn.addEventListener('click', () => {
+        if (btn.disabled) return;
         document.querySelectorAll('[data-auth-tab]').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         const tab = btn.dataset.authTab;
@@ -531,7 +665,6 @@
     document.getElementById('register-form').addEventListener('submit', handleRegister);
     document.getElementById('login-form').addEventListener('submit', handleLoginWithKey);
 
-    // Theme
     document.querySelectorAll('[data-set-theme]').forEach(btn => {
       btn.addEventListener('click', () => {
         document.documentElement.setAttribute('data-theme', btn.dataset.setTheme);
@@ -540,7 +673,6 @@
       });
     });
 
-    // Auto-polling toggle & visibility optimization
     document.getElementById('toggle-auto-poll').addEventListener('change', e => {
       if (e.target.checked) startAutoPolling();
       else stopAutoPolling();
@@ -549,11 +681,13 @@
     document.addEventListener('visibilitychange', async () => {
       if (!document.hidden && state.currentUser && document.getElementById('toggle-auto-poll').checked) {
         const changed = await syncAllData(true);
-        if (changed) refreshAllViews();
+        if (changed) {
+          renderSidebarProfile();
+          refreshAllViews();
+        }
       }
     });
 
-    // Sidebar navigation
     document.querySelectorAll('.nav-item').forEach(btn => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
@@ -564,13 +698,13 @@
       });
     });
 
-    // Đồng bộ thủ công ngay lập tức
     document.getElementById('btn-sync').addEventListener('click', async () => {
       await syncAllData(false);
+      renderSidebarProfile();
       refreshAllViews();
     });
 
-    // --- Xử lý chọn & dán ảnh cho Bảng tin chung ---
+    // Ảnh & bài viết Bảng tin chung
     const feedFileInput = document.getElementById('feed-file-input');
     const setFeedPreview = async file => {
       if (!file || !file.type.startsWith('image/')) return;
@@ -607,7 +741,7 @@
       }
     });
 
-    // --- Xử lý chọn & dán ảnh cho Tin nhắn riêng (DM) ---
+    // Ảnh & Tin nhắn riêng
     const dmFileInput = document.getElementById('dm-file-input');
     const setDmPreview = async file => {
       if (!file || !file.type.startsWith('image/')) return;
@@ -685,7 +819,27 @@
       alert('Đã sao chép mã Key đăng nhập vào bộ nhớ tạm.');
     });
 
-    // Admin purge
+    // Admin: Bật/tắt khóa đăng ký hệ thống
+    document.getElementById('btn-toggle-reg-lock').addEventListener('click', async () => {
+      if (state.currentUser.role !== 'adm') return;
+      state.settings = await GitHubDB.mutateSettings(s => ({
+        ...s,
+        registrationLocked: !s.registrationLocked
+      }));
+      renderAdminPanel();
+    });
+
+    // Admin: Bật/tắt cấm chat toàn hệ thống
+    document.getElementById('btn-toggle-chat-lock').addEventListener('click', async () => {
+      if (state.currentUser.role !== 'adm') return;
+      state.settings = await GitHubDB.mutateSettings(s => ({
+        ...s,
+        globalChatLocked: !s.globalChatLocked
+      }));
+      refreshAllViews();
+    });
+
+    // Admin: Xóa hàng loạt theo thời gian
     document.getElementById('btn-admin-purge').addEventListener('click', async () => {
       const hours = Number(document.getElementById('purge-timeframe').value);
       if (!confirm('Hành động này sẽ xóa vĩnh viễn dữ liệu khỏi file GitHub. Tiếp tục?')) return;
@@ -698,7 +852,7 @@
       alert('Đã dọn dẹp dữ liệu thành công.');
     });
 
-    // Message & Admin actions
+    // Hành động trên tin nhắn & Bảng quản trị thành viên
     document.body.addEventListener('click', async e => {
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
@@ -708,15 +862,52 @@
       if (action === 'recall') await recallMessage(id);
       if (action === 'history') showEditHistory(id);
 
-      if (action === 'admin-delete-msg' && state.currentUser.role === 'adm') {
+      if (state.currentUser.role !== 'adm') return;
+
+      if (action === 'admin-delete-msg') {
         if (!confirm('Xóa vĩnh viễn tin nhắn này?')) return;
         state.messages = await GitHubDB.mutateMessages(list => list.filter(m => m.id !== id));
         refreshAllViews();
       }
 
-      if (action === 'admin-delete-user' && state.currentUser.role === 'adm') {
+      if (action === 'admin-delete-user') {
         if (!confirm('Xóa vĩnh viễn tài khoản này?')) return;
         state.users = await GitHubDB.mutateUsers(list => list.filter(u => u.id !== id));
+        refreshAllViews();
+      }
+
+      if (action === 'admin-toggle-ban') {
+        state.users = await GitHubDB.mutateUsers(list =>
+          list.map(u => (u.id === id ? { ...u, isBanned: !u.isBanned } : u))
+        );
+        refreshAllViews();
+      }
+
+      if (action === 'admin-toggle-whitelist') {
+        state.settings = await GitHubDB.mutateSettings(s => {
+          const exists = s.chatWhitelist.includes(id);
+          const nextList = exists
+            ? s.chatWhitelist.filter(uid => uid !== id)
+            : [...s.chatWhitelist, id];
+          return { ...s, chatWhitelist: nextList };
+        });
+        refreshAllViews();
+      }
+
+      if (action === 'admin-rename-user') {
+        const target = state.users.find(u => u.id === id);
+        if (!target) return;
+        const newName = prompt(`Đổi tên hiển thị cho "${target.displayName}":`, target.displayName);
+        if (newName === null || !newName.trim() || newName.trim() === target.displayName) return;
+
+        state.users = await GitHubDB.mutateUsers(list =>
+          list.map(u => (u.id === id ? { ...u, displayName: newName.trim() } : u))
+        );
+        if (id === state.currentUser.id) {
+          state.currentUser = state.users.find(u => u.id === id);
+          renderSidebarProfile();
+          renderProfilePage();
+        }
         refreshAllViews();
       }
     });

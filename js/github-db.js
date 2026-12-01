@@ -1,7 +1,7 @@
 const GitHubDB = (() => {
   const BASE_URL = `https://api.github.com/repos/${APP_CONFIG.GITHUB_OWNER}/${APP_CONFIG.GITHUB_REPO}/contents`;
   const etagCache = new Map();
-  const rawItemsCache = new Map();
+  const rawPayloadCache = new Map();
   const assetMemoryCache = new Map();
 
   function utf8ToBase64(str) {
@@ -34,7 +34,7 @@ const GitHubDB = (() => {
     return obj;
   }
 
-  async function readRawFile(filePath, useEtag = false) {
+  async function readRawFile(filePath, useEtag = false, fallbackValue = []) {
     const headers = {
       Authorization: `Bearer ${APP_CONFIG.getToken()}`,
       Accept: 'application/vnd.github+json'
@@ -49,12 +49,12 @@ const GitHubDB = (() => {
       cache: 'no-store'
     });
 
-    if (res.status === 304 && rawItemsCache.has(filePath)) {
-      return { notModified: true, sha: null, items: rawItemsCache.get(filePath) };
+    if (res.status === 304 && rawPayloadCache.has(filePath)) {
+      return { notModified: true, sha: null, payload: rawPayloadCache.get(filePath) };
     }
 
     if (res.status === 404) {
-      return { notModified: false, sha: null, items: [] };
+      return { notModified: false, sha: null, payload: fallbackValue };
     }
     if (!res.ok) throw new Error(`GitHub Read Error: ${res.status}`);
 
@@ -63,41 +63,46 @@ const GitHubDB = (() => {
 
     const data = await res.json();
     const decryptedText = base64ToUtf8(data.content);
-    const items = await CipherEngine.decrypt(decryptedText);
-    rawItemsCache.set(filePath, items);
+    const payload = await CipherEngine.decrypt(decryptedText);
+    rawPayloadCache.set(filePath, payload);
 
-    return { notModified: false, sha: data.sha, items };
+    return { notModified: false, sha: data.sha, payload };
+  }
+
+  async function writeEncryptedPayload(filePath, packedPayload, sha) {
+    const encryptedPayload = await CipherEngine.encrypt(packedPayload);
+    const body = {
+      message: `sync: ${Date.now()}`,
+      content: utf8ToBase64(encryptedPayload),
+      branch: APP_CONFIG.GITHUB_BRANCH
+    };
+    if (sha) body.sha = sha;
+
+    return fetch(`${BASE_URL}/${filePath}`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${APP_CONFIG.getToken()}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(body)
+    });
   }
 
   async function mutateCollection(filePath, schema, mutatorFn, retries = 3) {
     for (let attempt = 0; attempt < retries; attempt++) {
-      const { sha, items: packedItems } = await readRawFile(filePath, false);
-      const unpackedList = packedItems.map(item => unpackRecord(item, schema));
+      const { sha, payload: packedItems } = await readRawFile(filePath, false, []);
+      const unpackedList = (Array.isArray(packedItems) ? packedItems : []).map(item =>
+        unpackRecord(item, schema)
+      );
 
       const updatedList = await mutatorFn(unpackedList);
       const repackedList = updatedList.map(item => packRecord(item, schema));
-      const encryptedPayload = await CipherEngine.encrypt(repackedList);
-
-      const body = {
-        message: `sync: ${Date.now()}`,
-        content: utf8ToBase64(encryptedPayload),
-        branch: APP_CONFIG.GITHUB_BRANCH
-      };
-      if (sha) body.sha = sha;
-
-      const putRes = await fetch(`${BASE_URL}/${filePath}`, {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${APP_CONFIG.getToken()}`,
-          Accept: 'application/vnd.github+json',
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(body)
-      });
+      const putRes = await writeEncryptedPayload(filePath, repackedList, sha);
 
       if (putRes.ok) {
         etagCache.delete(filePath);
-        rawItemsCache.set(filePath, repackedList);
+        rawPayloadCache.set(filePath, repackedList);
         return updatedList;
       }
       if (putRes.status === 409 && attempt < retries - 1) continue;
@@ -106,14 +111,49 @@ const GitHubDB = (() => {
   }
 
   async function fetchCollection(filePath, schema, useEtag = false) {
-    const { notModified, items } = await readRawFile(filePath, useEtag);
+    const { notModified, payload } = await readRawFile(filePath, useEtag, []);
+    const list = Array.isArray(payload) ? payload : [];
     return {
       notModified,
-      data: items.map(item => unpackRecord(item, schema))
+      data: list.map(item => unpackRecord(item, schema))
     };
   }
 
-  // Tải ảnh đã mã hóa lên thư mục ẩn trên GitHub
+  function normalizeSettings(rawObj) {
+    const unpacked = unpackRecord(rawObj || {}, APP_CONFIG.SETTINGS_SCHEMA);
+    return {
+      globalChatLocked: Boolean(unpacked.globalChatLocked),
+      chatWhitelist: Array.isArray(unpacked.chatWhitelist) ? unpacked.chatWhitelist : [],
+      registrationLocked: Boolean(unpacked.registrationLocked)
+    };
+  }
+
+  async function getSettings(useEtag = false) {
+    const { notModified, payload } = await readRawFile(APP_CONFIG.FILES.SETTINGS, useEtag, {});
+    return {
+      notModified,
+      data: normalizeSettings(payload)
+    };
+  }
+
+  async function mutateSettings(mutatorFn, retries = 3) {
+    for (let attempt = 0; attempt < retries; attempt++) {
+      const { sha, payload } = await readRawFile(APP_CONFIG.FILES.SETTINGS, false, {});
+      const current = normalizeSettings(payload);
+      const updated = await mutatorFn(current);
+      const repacked = packRecord(updated, APP_CONFIG.SETTINGS_SCHEMA);
+      const putRes = await writeEncryptedPayload(APP_CONFIG.FILES.SETTINGS, repacked, sha);
+
+      if (putRes.ok) {
+        etagCache.delete(APP_CONFIG.FILES.SETTINGS);
+        rawPayloadCache.set(APP_CONFIG.FILES.SETTINGS, repacked);
+        return updated;
+      }
+      if (putRes.status === 409 && attempt < retries - 1) continue;
+      throw new Error(`GitHub Settings Error: ${putRes.status}`);
+    }
+  }
+
   async function uploadEncryptedAsset(dataUrl) {
     const rand = Math.random().toString(36).slice(2, 8);
     const assetPath = `${APP_CONFIG.MEDIA_DIR}/img_${Date.now()}_${rand}.bin`;
@@ -138,7 +178,6 @@ const GitHubDB = (() => {
     return assetPath;
   }
 
-  // Đọc & giải mã ảnh từ GitHub (có bộ nhớ đệm RAM để không tải lại nhiều lần)
   async function readEncryptedAsset(assetPath) {
     if (assetMemoryCache.has(assetPath)) {
       return assetMemoryCache.get(assetPath);
@@ -163,6 +202,8 @@ const GitHubDB = (() => {
     mutateUsers: (fn) => mutateCollection(APP_CONFIG.FILES.USERS, APP_CONFIG.USER_SCHEMA, fn),
     getMessages: (useEtag = false) => fetchCollection(APP_CONFIG.FILES.MESSAGES, APP_CONFIG.MSG_SCHEMA, useEtag),
     mutateMessages: (fn) => mutateCollection(APP_CONFIG.FILES.MESSAGES, APP_CONFIG.MSG_SCHEMA, fn),
+    getSettings,
+    mutateSettings,
     uploadEncryptedAsset,
     readEncryptedAsset
   };
