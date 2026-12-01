@@ -3,6 +3,10 @@ const APP_CONFIG = {
   GITHUB_REPO: 'LiemStyle',
   GITHUB_BRANCH: 'main',
 
+  // Giữ nguyên các phần cũ, bổ sung thêm 2 cấu hình dưới đây vào trong APP_CONFIG:
+  MEDIA_DIR: 'b_8f3a9c',       
+  POLL_INTERVAL_MS: 6000,      // Chu kỳ tự động đồng bộ (6000ms = 6 giây)
+
   INTERFACE: '8b9d99a2696c5e65575559687111a7dbdceee198bd9edae37856721b624906443cdbfed6f8cecfc4d8a2bb5d6342544e1a0b7e1f62c4fffa91c6e09d929b9d7d5e24374c6b0e122451fdceeeed9399b9f2c7af6e7f627f4c3222071624',
   SEED: 'CrimsonIvory_SecretSeed_2026',
 
