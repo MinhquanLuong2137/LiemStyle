@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Crimson Ivory — Private Network</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- MÀN HÌNH ĐĂNG NHẬP / TẠO TÀI KHOẢN (CHỈ HIỆN KHI TRÌNH DUYỆT CHƯA BỊ KHÓA TÀI KHOẢN) -->
+  <div id="auth-screen" class="auth-wrapper hidden">
+    <div class="auth-box">
+      <div class="brand-header">
+        <span class="brand-tag">PRIVATE SANCTUARY</span>
+        <h1>Crimson & Ivory</h1>
+        <p>Mỗi trình duyệt được liên kết cố định với một danh tính duy nhất.</p>
+      </div>
+
+      <div class="auth-tabs">
+        <button class="tab-btn active" data-auth-tab="register">Tạo danh tính mới</button>
+        <button class="tab-btn" data-auth-tab="login">Nhập Key khôi phục</button>
+      </div>
+
+      <!-- Form Tạo tài khoản -->
+      <form id="register-form" class="auth-form">
+        <label>Tên hiển thị ban đầu</label>
+        <input type="text" id="reg-name" placeholder="Ví dụ: Hello Man" required maxlength="30" />
+        <label>Giới thiệu ngắn (tùy chọn)</label>
+        <input type="text" id="reg-bio" placeholder="Một dòng trạng thái cá nhân..." maxlength="100" />
+        <button type="submit" class="btn-primary">Khởi tạo & Khóa trình duyệt</button>
+      </form>
+
+      <!-- Form Đăng nhập bằng Key -->
+      <form id="login-form" class="auth-form hidden">
+        <label>Mã Key định danh (User Key hoặc Admin Key)</label>
+        <input type="text" id="login-key-input" placeholder="Dán mã Key của bạn vào đây..." required />
+        <button type="submit" class="btn-primary">Xác thực & Vào hệ thống</button>
+      </form>
+
+      <div id="auth-status" class="status-text"></div>
+    </div>
+  </div>
+
+  <!-- GIAO DIỆN ỨNG DỤNG CHÍNH -->
+  <div id="app-shell" class="app-layout hidden">
+    <!-- Sidebar điều hướng -->
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-mini">CRIMSON // IVORY</div>
+        <div class="user-card" id="sidebar-user-card">
+          <div class="avatar" id="my-avatar">HM</div>
+          <div class="user-meta">
+            <div class="user-name" id="my-display-name">Loading...</div>
+            <div class="user-role" id="my-role-badge">Thành viên</div>
+          </div>
+        </div>
+
+        <nav class="nav-menu">
+          <button class="nav-item active" data-view="feed">Bảng tin chung</button>
+          <button class="nav-item" data-view="dm">Tin nhắn riêng</button>
+          <button class="nav-item" data-view="profile">Hồ sơ & Key cá nhân</button>
+          <button class="nav-item admin-only hidden" data-view="admin">Quản trị hệ thống (Admin)</button>
+        </nav>
+      </div>
+
+      <div class="sidebar-bottom">
+        <div class="theme-switcher">
+          <span>Giao diện:</span>
+          <div class="theme-buttons">
+            <button data-set-theme="light" class="active" title="Trắng ngà">Sáng</button>
+            <button data-set-theme="dark" title="Tối">Tối</button>
+            <button data-set-theme="contrast" title="Tương phản cao">Tương phản</button>
+          </div>
+        </div>
+        <button id="btn-sync" class="btn-outline full-width">Đồng bộ dữ liệu</button>
+      </div>
+    </aside>
+
+    <!-- Khu vực nội dung chính -->
+    <main class="main-content">
+      <!-- VIEW 1: BẢNG TIN CHUNG -->
+      <section id="view-feed" class="view-section active">
+        <header class="view-header">
+          <h2>Bảng tin chung</h2>
+          <span class="sub-info">Không gian chia sẻ chung cho toàn bộ thành viên</span>
+        </header>
+
+        <div class="composer-box">
+          <textarea id="feed-input" rows="3" placeholder="Viết điều gì đó lên bảng tin chung..."></textarea>
+          <div class="composer-actions">
+            <span class="ext-hint">Hỗ trợ mở rộng đính kèm tệp trong phiên bản tới</span>
+            <button id="btn-post-feed" class="btn-primary">Đăng bài</button>
+          </div>
+        </div>
+
+        <div id="feed-list" class="message-list"></div>
+      </section>
+
+      <!-- VIEW 2: TIN NHẮN RIÊNG -->
+      <section id="view-dm" class="view-section hidden">
+        <header class="view-header">
+          <h2>Tin nhắn riêng tư</h2>
+          <span class="sub-info">Trò chuyện 1-1 được mã hóa trên kho lưu trữ</span>
+        </header>
+
+        <div class="dm-container">
+          <div class="dm-users-panel">
+            <div class="panel-title">Danh sách thành viên</div>
+            <div id="dm-user-list" class="dm-user-list"></div>
+          </div>
+
+          <div class="dm-chat-panel">
+            <div id="dm-chat-header" class="dm-chat-header">Chọn một thành viên để bắt đầu trò chuyện</div>
+            <div id="dm-messages" class="message-list dm-scroll"></div>
+            <div id="dm-composer" class="composer-box compact hidden">
+              <textarea id="dm-input" rows="2" placeholder="Nhập tin nhắn riêng..."></textarea>
+              <button id="btn-send-dm" class="btn-primary">Gửi</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: HỒ SƠ CÁ NHÂN -->
+      <section id="view-profile" class="view-section hidden">
+        <header class="view-header">
+          <h2>Hồ sơ & Bảo mật thiết bị</h2>
+          <span class="sub-info">Trình duyệt này đã được gắn cố định với tài khoản của bạn</span>
+        </header>
+
+        <div class="profile-grid">
+          <div class="card">
+            <h3>Thông tin hiển thị</h3>
+            <div class="profile-preview">
+              <div class="avatar large" id="profile-avatar-preview">HM</div>
+              <div>
+                <p class="muted">Avatar tự động tạo từ chữ cái đầu của tên hiển thị.</p>
+              </div>
+            </div>
+
+            <label>Tên hiển thị (Nick)</label>
+            <input type="text" id="edit-display-name" maxlength="30" />
+
+            <label>Màu nền Avatar</label>
+            <input type="color" id="edit-avatar-color" />
+
+            <label>Tiểu sử cá nhân</label>
+            <textarea id="edit-bio" rows="3" maxlength="120"></textarea>
+
+            <button id="btn-save-profile" class="btn-primary">Lưu thay đổi hồ sơ</button>
+          </div>
+
+          <div class="card">
+            <h3>Mã Key định danh của bạn</h3>
+            <p class="muted">
+              Trình duyệt này không cho phép chuyển sang tài khoản khác. Nếu bạn muốn đăng nhập tài khoản này trên điện thoại hoặc trình duyệt khác, hãy sao chép mã Key bên dưới:
+            </p>
+            <div class="key-box">
+              <code id="my-secret-key">••••••••••••••••</code>
+              <button id="btn-toggle-key" class="btn-outline">Hiện / Ẩn</button>
+              <button id="btn-copy-key" class="btn-primary">Sao chép Key</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: BẢNG ĐIỀU KHIỂN ADMIN -->
+      <section id="view-admin" class="view-section hidden">
+        <header class="view-header">
+          <h2>Trung tâm Quản trị (Admin)</h2>
+          <span class="sub-info">Toàn quyền giám sát, cấp lại Key và dọn dẹp lưu trữ</span>
+        </header>
+
+        <!-- Công cụ dọn dẹp theo thời gian -->
+        <div class="card admin-purge-card">
+          <h3>Dọn dẹp dữ liệu hàng loạt (Giải phóng dung lượng GitHub)</h3>
+          <div class="purge-controls">
+            <span>Xóa vĩnh viễn các tin nhắn/bài viết cũ hơn:</span>
+            <select id="purge-timeframe">
+              <option value="24">24 giờ trước</option>
+              <option value="168">7 ngày trước</option>
+              <option value="720">30 ngày trước</option>
+              <option value="0">Tất cả tin nhắn (Reset bảng tin)</option>
+            </select>
+            <button id="btn-admin-purge" class="btn-danger">Thực thi xóa dữ liệu</button>
+          </div>
+        </div>
+
+        <!-- Danh sách tài khoản & Key -->
+        <div class="card">
+          <h3>Danh sách Tài khoản & Key khôi phục</h3>
+          <div class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Thành viên</th>
+                  <th>Vai trò</th>
+                  <th>Key đăng nhập (Cấp lại khi user mất)</th>
+                  <th>Hành động</th>
+                </tr>
+              </thead>
+              <tbody id="admin-users-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Giám sát toàn bộ tin nhắn (Bao gồm tin riêng & tin đã thu hồi) -->
+        <div class="card">
+          <h3>Nhật ký toàn bộ tin nhắn (Gồm tin nhắn riêng & tin đã thu hồi)</h3>
+          <div id="admin-all-messages" class="message-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL XEM LỊCH SỬ CHỈNH SỬA -->
+  <div id="history-modal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Lịch sử chỉnh sửa tin nhắn</h3>
+        <button id="btn-close-history" class="btn-outline">Đóng</button>
+      </div>
+      <div id="history-list" class="history-list"></div>
+    </div>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/cipher.js"></script>
+  <script src="js/github-db.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
