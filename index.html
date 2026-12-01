@@ -66,6 +66,14 @@
       </div>
 
       <div class="sidebar-bottom">
+        <div class="poll-status-bar">
+          <label class="poll-toggle">
+            <input type="checkbox" id="toggle-auto-poll" checked />
+            <span>Tự động cập nhật (6s)</span>
+          </label>
+          <span id="sync-indicator" class="sync-dot" title="Trạng thái kết nối">●</span>
+        </div>
+
         <div class="theme-switcher">
           <span>Giao diện:</span>
           <div class="theme-buttons">
@@ -74,7 +82,7 @@
             <button data-set-theme="contrast" title="Tương phản cao">Tương phản</button>
           </div>
         </div>
-        <button id="btn-sync" class="btn-outline full-width">Đồng bộ dữ liệu</button>
+        <button id="btn-sync" class="btn-outline full-width">Đồng bộ ngay</button>
       </div>
     </aside>
 
@@ -88,9 +96,16 @@
         </header>
 
         <div class="composer-box">
-          <textarea id="feed-input" rows="3" placeholder="Viết điều gì đó lên bảng tin chung..."></textarea>
+          <textarea id="feed-input" rows="3" placeholder="Viết điều gì đó lên bảng tin chung (hoặc dán ảnh Ctrl+V)..."></textarea>
+          <div id="feed-img-preview" class="img-preview-bar hidden">
+            <img id="feed-preview-thumb" alt="Preview" />
+            <button type="button" id="btn-clear-feed-img" class="btn-danger">Gỡ ảnh</button>
+          </div>
           <div class="composer-actions">
-            <span class="ext-hint">Hỗ trợ mở rộng đính kèm tệp trong phiên bản tới</span>
+            <div>
+              <input type="file" id="feed-file-input" accept="image/*" class="hidden" />
+              <button type="button" id="btn-pick-feed-img" class="btn-outline">+ Đính kèm ảnh</button>
+            </div>
             <button id="btn-post-feed" class="btn-primary">Đăng bài</button>
           </div>
         </div>
@@ -115,8 +130,18 @@
             <div id="dm-chat-header" class="dm-chat-header">Chọn một thành viên để bắt đầu trò chuyện</div>
             <div id="dm-messages" class="message-list dm-scroll"></div>
             <div id="dm-composer" class="composer-box compact hidden">
-              <textarea id="dm-input" rows="2" placeholder="Nhập tin nhắn riêng..."></textarea>
-              <button id="btn-send-dm" class="btn-primary">Gửi</button>
+              <div id="dm-img-preview" class="img-preview-bar hidden">
+                <img id="dm-preview-thumb" alt="Preview" />
+                <button type="button" id="btn-clear-dm-img" class="btn-danger">Gỡ ảnh</button>
+              </div>
+              <textarea id="dm-input" rows="2" placeholder="Nhập tin nhắn riêng (hoặc dán ảnh Ctrl+V)..."></textarea>
+              <div class="composer-actions">
+                <div>
+                  <input type="file" id="dm-file-input" accept="image/*" class="hidden" />
+                  <button type="button" id="btn-pick-dm-img" class="btn-outline">+ Ảnh</button>
+                </div>
+                <button id="btn-send-dm" class="btn-primary">Gửi</button>
+              </div>
             </div>
           </div>
         </div>
