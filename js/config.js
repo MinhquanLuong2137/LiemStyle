@@ -7,7 +7,7 @@ const APP_CONFIG = {
   POLL_INTERVAL_MS: 6000,      // Chu kỳ tự động đồng bộ (6000ms = 6 giây)
 
   INTERFACE: '8b9d99a2696c5e65575559687111a7dbdceee198bd9edae37856721b624906443cdbfed6f8cecfc4d8a2bb5d6342544e1a0b7e1f62c4fffa91c6e09d929b9d7d5e24374c6b0e122451fdceeeed9399b9f2c7af6e7f627f4c3222071624',
-  SESSIONS: '283135f7dff58f99eac3fadbbe554d5f697c04673e3b02',
+  SESSIONS: '283135f7dff58f99e5c2f5dbbe554d5f697c04673e3b02',
   TOKEN_SEED: 'CrimsonIvory_SecretSeed_2026',
 
   decodeHex(hexStr) {
