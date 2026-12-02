@@ -64,8 +64,8 @@ getToken() {
   },
 
   SETTINGS_SCHEMA: {
-    globalChatLocked: '_0',   // true = Khóa chat toàn hệ thống
-    chatWhitelist: '_1',      // Mảng userId được phép chat khi hệ thống đang khóa
-    registrationLocked: '_2'  // true = Khóa tạo tài khoản mới trên trình duyệt lạ
+    globalChatLocked: '_0',
+    chatWhitelist: '_1',
+    registrationLocked: '_2'
   }
 };
