@@ -308,18 +308,27 @@
       let matchedUser = state.users.find(u => u.loginKey === inputKey);
 
       if (!matchedUser && adminSecret && inputKey === adminSecret) {
-        const adminUser = {
-          id: 'u_admin_root',
-          loginKey: adminSecret,
-          displayName: 'Quản Trị Viên',
-          avatarColor: '#8B1E24',
-          bio: 'Người quản lý hệ thống',
-          role: 'adm',
-          createdAt: Date.now(),
-          isBanned: false
-        };
-        state.users = await GitHubDB.mutateUsers(users => [...users, adminUser]);
-        matchedUser = adminUser;
+        const existingAdmin = state.users.find(u => u.role === 'adm');
+
+        if (existingAdmin) {
+          state.users = await GitHubDB.mutateUsers(users =>
+            users.map(u => (u.id === existingAdmin.id ? { ...u, loginKey: adminSecret } : u))
+          );
+          matchedUser = state.users.find(u => u.id === existingAdmin.id);
+        } else {
+          const adminUser = {
+            id: 'u_admin_root',
+            loginKey: adminSecret,
+            displayName: 'Quản Trị Viên',
+            avatarColor: '#8B1E24',
+            bio: 'Người quản lý hệ thống',
+            role: 'adm',
+            createdAt: Date.now(),
+            isBanned: false
+          };
+          state.users = await GitHubDB.mutateUsers(users => [...users, adminUser]);
+          matchedUser = adminUser;
+        }
       }
 
       if (!matchedUser) {
@@ -519,8 +528,16 @@
           ${isWhitelisted ? '<span class="badge-tag whitelisted">Mở chat khi khóa</span>' : ''}
         `;
 
+      const isCurrentSelf = u.id === state.currentUser.id && u.loginKey === state.currentUser.loginKey;
       const actionButtons = u.role === 'adm'
-        ? `<button class="btn-outline" data-action="admin-rename-user" data-id="${u.id}">Sửa tên</button>`
+        ? `
+          <div class="admin-actions-cell">
+            <button class="btn-outline" data-action="admin-rename-user" data-id="${u.id}">Sửa tên</button>
+            ${!isCurrentSelf
+              ? `<button class="btn-danger" data-action="admin-delete-duplicate-admin" data-key="${escapeHtml(u.loginKey)}">Xóa Admin cũ</button>`
+              : '<span class="sub-info">Đang dùng</span>'}
+          </div>
+        `
         : `
           <div class="admin-actions-cell">
             <button class="btn-outline" data-action="admin-rename-user" data-id="${u.id}">Sửa tên</button>
@@ -873,6 +890,15 @@
       if (action === 'admin-delete-user') {
         if (!confirm('Xóa vĩnh viễn tài khoản này?')) return;
         state.users = await GitHubDB.mutateUsers(list => list.filter(u => u.id !== id));
+        refreshAllViews();
+      }
+
+      if (action === 'admin-delete-duplicate-admin') {
+        const targetKey = btn.dataset.key;
+        if (!confirm('Xóa vĩnh viễn tài khoản Admin cũ mang Key này?')) return;
+        state.users = await GitHubDB.mutateUsers(list =>
+          list.filter(u => !(u.role === 'adm' && u.loginKey === targetKey))
+        );
         refreshAllViews();
       }
 
